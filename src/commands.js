@@ -222,9 +222,6 @@ Ketik *.menu* untuk kembali.`,
 10. *.koin* — lihat koin kamu
 11. *.topkoin* — papan peringkat
 
-*🕹️ XOX DI LAYAR*
-Ketik *.xox* untuk membuka papan XOX di browser HP dan melawan bot.
-
 Ketik *.menu* untuk kembali.`,
   },
   ".menu_info": {
@@ -860,12 +857,6 @@ Halo! Aku SmartBot. Ketik *.menu* untuk membuka menu fitur bot.`;
     return;
   }
 
-  if (msg.body.trim().toLowerCase() === ".xox") {
-    const gameUrl = (process.env.XOX_GAME_URL || "https://premium.adminbeat.my.id/xox/").trim();
-    await msg.reply(`⭕ *XOX vs Bot*\n\nBuka papan game di browser HP, lalu ketuk kotaknya untuk bermain:\n${gameUrl}\n\nKamu = X · Bot = O`);
-    return;
-  }
-
   if (/^\.acakkelompok(?:\s|$)/i.test(msg.body.trim())) {
     if (!_isGroup) {
       msg.reply("Perintah *.acakkelompok* hanya bisa digunakan di grup kelas.");
@@ -953,9 +944,6 @@ Halo! Aku SmartBot. Ketik *.menu* untuk membuka menu fitur bot.`;
 13. *.slot* : Slot machine, coba hoki.
 14. *.koin* : Lihat koin kamu.
 15. *.topkoin* : Papan peringkat koin.
-
-*🕹️ GAME DENGAN PAPAN*
-Ketik *.xox* untuk membuka XOX yang bisa dimainkan langsung di browser HP.
 
 *🎲 GAME KLASIK*
 16. *.susunkata* : Main tebak kata acak di grup.
