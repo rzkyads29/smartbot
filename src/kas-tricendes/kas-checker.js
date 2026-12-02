@@ -156,6 +156,7 @@ async function getKasSummary() {
     }
 
     const debtors = [];
+    const students = [];
     let totalStudents = 0;
 
     // Parsing baris mahasiswa.
@@ -184,6 +185,7 @@ async function getKasSummary() {
         totalStudents++;
         const name = row.c[nameCol].v.trim();
         const nrp = row.c[nrpCol].v;
+        students.push({ name, nrp });
 
         // Kolom minggu ke-1 dimulai 2 kolom setelah NRP (setelah Kolom Tanggal Lahir).
         let week1Col = nrpCol + 2;
@@ -228,6 +230,7 @@ async function getKasSummary() {
         semesterTab,
         semesterFallback,
         weeklyDues,
+        students,
         debtors,
         totalStudents,
         paidCount: totalStudents - debtors.length,

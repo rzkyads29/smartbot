@@ -7,7 +7,7 @@ const {
 const { GoogleGenAI } = require("@google/genai");
 const googleTTS = require("google-tts-api");
 const { downloadMediaMessage } = require("@whiskeysockets/baileys");
-const { checkKasAndSend, sendKasRekap } = require("./kas-tricendes/kas-checker");
+const { checkKasAndSend, sendKasRekap, getKasSummary } = require("./kas-tricendes/kas-checker");
 const { backupDatabase } = require("./backup");
 const { buildBotStatusMessage } = require("./bot-status");
 const {
@@ -135,7 +135,7 @@ const MAIN_MENU_SECTIONS = [
       { title: "📚 Jadwal", description: "Jadwal kuliah minggu ini", id: ".jadwal" },
       { title: "📝 Tugas", description: "Daftar tugas dan deadline", id: ".tugas" },
       { title: "📊 Rekap Absen", description: "Rekap absensi minggu ini", id: ".allabsensi" },
-      { title: "📅 Cek Jadwal Hari Ini", description: "Jadwal aktif hari ini", id: ".cekjadwal" },
+      { title: "🎲 Acak Kelompok", description: "Bagi mahasiswa dari sheet kas", id: ".acakkelompok 5" },
     ],
   },
   {
@@ -159,7 +159,7 @@ const MAIN_MENU_SECTIONS = [
 const CATEGORY_MENUS = {
   ".menu_akademik": {
     header: "📚 MENU AKADEMIK",
-    title: "Pilih menu akademik:\n\n• Jadwal kuliah\n• Daftar tugas\n• Rekap absen",
+    title: "Pilih menu akademik:\n\n• Jadwal kuliah\n• Daftar tugas\n• Rekap absen\n• Acak kelompok dari daftar semester aktif",
     footer: "Ketik .menu untuk kembali ke menu utama",
     buttons: [
       ["📚 Jadwal", ".jadwal"],
@@ -171,12 +171,14 @@ const CATEGORY_MENUS = {
       { title: "📝 Tugas", description: "Daftar tugas dan deadline", id: ".tugas" },
       { title: "📊 Rekap Absen", description: "Rekap absensi minggu ini", id: ".allabsensi" },
       { title: "📅 Cek Jadwal Hari Ini", description: "Jadwal aktif hari ini", id: ".cekjadwal" },
+      { title: "🎲 Acak Kelompok", description: "Bagi mahasiswa dari sheet kas", id: ".acakkelompok 5" },
     ],
     fallbackText: `📚 *MENU AKADEMIK*
 
 1. *.jadwal* — jadwal kuliah
 2. *.tugas* — daftar tugas
 3. *.allabsensi* — rekap absen
+4. *.acakkelompok <jumlah>* — acak mahasiswa ke beberapa kelompok
 
 Ketik *.menu* untuk kembali.`,
   },
@@ -855,6 +857,64 @@ Halo! Aku SmartBot. Ketik *.menu* untuk membuka menu fitur bot.`;
     return;
   }
 
+  if (/^\.acakkelompok(?:\s|$)/i.test(msg.body.trim())) {
+    if (!_isGroup) {
+      msg.reply("Perintah *.acakkelompok* hanya bisa digunakan di grup kelas.");
+      return;
+    }
+
+    const args = msg.body.trim().split(/\s+/).slice(1);
+    if (args.length !== 1 || !/^\d+$/.test(args[0])) {
+      msg.reply("Format: *.acakkelompok <jumlah kelompok>*\nContoh: *.acakkelompok 5*");
+      return;
+    }
+
+    const groupCount = Number(args[0]);
+    if (!Number.isSafeInteger(groupCount) || groupCount < 1) {
+      msg.reply("Jumlah kelompok minimal *1*. Contoh: *.acakkelompok 5*");
+      return;
+    }
+
+    await msg.reply("🎲 Mengambil daftar nama dari tab kas semester aktif dan mengacak kelompok...");
+    try {
+      const summary = await getKasSummary();
+      const expectedTab = `sem${summary.semester}`;
+      const actualTab = String(summary.semesterTab || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (summary.semesterFallback || actualTab !== expectedTab) {
+        await msg.reply(`❌ Tab kas untuk Semester ${summary.semester} belum tersedia. Kelompok tidak diacak agar tidak memakai daftar semester yang salah. Tambahkan tab "Sem ${summary.semester}" di spreadsheet lalu coba lagi.`);
+        return;
+      }
+      const students = Array.isArray(summary.students) ? summary.students.slice() : [];
+      if (students.length < 2) {
+        await msg.reply("❌ Daftar mahasiswa di tab kas belum cukup untuk dibagi menjadi kelompok.");
+        return;
+      }
+      if (groupCount > students.length) {
+        await msg.reply(`Jumlah kelompok tidak boleh lebih dari jumlah mahasiswa (*${students.length}*).`);
+        return;
+      }
+
+      // Fisher-Yates shuffle, lalu distribusikan bergiliran agar jumlah anggota
+      // tiap kelompok seimbang (selisih ukuran maksimal satu orang).
+      for (let i = students.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [students[i], students[j]] = [students[j], students[i]];
+      }
+      const groups = Array.from({ length: groupCount }, () => []);
+      students.forEach((student, index) => groups[index % groupCount].push(student));
+
+      const groupText = groups
+        .map((group, index) => `*Kelompok ${index + 1} (${group.length} orang)*\n${group.map((student, i) => `${i + 1}. ${student.name}`).join("\n")}`)
+        .join("\n\n");
+      const semesterLabel = summary.semester ? `Semester ${summary.semester}` : "semester aktif";
+      await msg.reply(`🎲 *HASIL ACAK KELOMPOK*\nSumber: daftar mahasiswa ${semesterLabel} (${students.length} orang)\nJumlah kelompok: *${groupCount}*\n\n${groupText}`);
+    } catch (err) {
+      console.error("[KELOMPOK] Gagal mengacak kelompok:", err?.message || err);
+      await msg.reply(`❌ Gagal mengambil daftar mahasiswa dari sheet kas: ${err.message}`);
+    }
+    return;
+  }
+
   if (
     msg.body.toLowerCase() === "assalamualaikum" ||
     msg.body.toLowerCase() === "assalamu'alaikum"
@@ -903,27 +963,28 @@ Halo! Aku SmartBot. Ketik *.menu* untuk membuka menu fitur bot.`;
 28. *.allabsensi* : Rekap absen minggu ini.
 29. *.cekjadwal* : Cek jadwal aktif hari ini.
 30. *.kas* : Rekap kas kelas dari Google Sheets.
-31. *.stiker* : Mengubah foto menjadi stiker.
-32. *.saudio* / *.stikeraudio* : (Caption/reply video) Sticker + audio dari video bersuara.
-33. *!ping* : Mengecek kecepatan respon bot.
-34. *.runtime* : Melihat uptime bot.
-35. *.status* : Dashboard kondisi bot (khusus admin).
-36. *.owner* : Menampilkan info owner bot.
+31. *.acakkelompok <jumlah>* : Acak mahasiswa dari tab kas semester aktif.
+32. *.stiker* : Mengubah foto menjadi stiker.
+33. *.saudio* / *.stikeraudio* : (Caption/reply video) Sticker + audio dari video bersuara.
+34. *!ping* : Mengecek kecepatan respon bot.
+35. *.runtime* : Melihat uptime bot.
+36. *.status* : Dashboard kondisi bot (khusus admin).
+37. *.owner* : Menampilkan info owner bot.
 
 *👑 KHUSUS ADMIN GRUP*
-37. *.tambah_tugas <Matkul> | <Deskripsi> | <YYYY-MM-DD>*
-38. *.hapus_tugas <Nomor>*
-39. *.jadwaledit <Hari> | <Matkul> | <Jam> | <Ruang>*
-40. *.hapusjadwal <Hari> | <Matkul>*
-41. *.hidetag <Pesan>*
-42. *.setminggu <Angka>*
-43. *.hapusrekap <Tanggal>*
-44. *.reminderkas* : Kirim pengingat kas ke grup.
-45. *.kasmap <Nama>* : Hubungkan nama kas ke WhatsApp (hidetag).
-46. *.backup* : Backup database absensi sekarang.
+38. *.tambah_tugas <Matkul> | <Deskripsi> | <YYYY-MM-DD>*
+39. *.hapus_tugas <Nomor>*
+40. *.jadwaledit <Hari> | <Matkul> | <Jam> | <Ruang>*
+41. *.hapusjadwal <Hari> | <Matkul>*
+42. *.hidetag <Pesan>*
+43. *.setminggu <Angka>*
+44. *.hapusrekap <Tanggal>*
+45. *.reminderkas* : Kirim pengingat kas ke grup.
+46. *.kasmap <Nama>* : Hubungkan nama kas ke WhatsApp (hidetag).
+47. *.backup* : Backup database absensi sekarang.
 
 *👑 KHUSUS OWNER*
-47. *.resetbot <Semester>*
+48. *.resetbot <Semester>*
 
 _Catatan: Bot otomatis ganti minggu setiap Senin, punya auto-reminder tugas setiap pagi (07:00 WIB), reminder kas tiap Minggu 19:00 & Senin 06:00 WIB, dan backup database harian._`;
 
