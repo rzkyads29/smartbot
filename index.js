@@ -105,6 +105,40 @@ const PORTAL_START_DELAY_MS = Number(process.env.PORTAL_START_DELAY_MS || 5 * 60
 const ETHOL_SYNC_START_DELAY_MS = Number(process.env.ETHOL_SYNC_START_DELAY_MS || 2 * 60 * 1000);
 const SCRAPER_ENABLED = process.env.SCRAPER_ENABLED !== 'false';
 
+const OFFICIAL_WA_VERSION_URL = 'https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/baileys-version.json';
+const FALLBACK_WA_VERSION = [2, 3000, 1044380631];
+
+async function resolveWaWebVersion() {
+    // Fork lilys-baileys mengambil versi dari URL yang sudah 404, lalu jatuh ke
+    // versi lama yang bisa ditolak WhatsApp dengan status 405. Ambil versi
+    // resmi Baileys terbaru dulu, baru pakai fallback bawaan paket.
+    try {
+        const response = await fetch(OFFICIAL_WA_VERSION_URL, {
+            headers: { 'User-Agent': 'SmartBot/1.0' },
+            signal: AbortSignal.timeout(8000),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        if (Array.isArray(data.version) && data.version.length === 3 && data.version.every(Number.isInteger)) {
+            return { version: data.version, source: 'official' };
+        }
+        throw new Error('format versi tidak valid');
+    } catch (err) {
+        console.warn(`[LOGIN] Gagal mengambil versi Web WhatsApp resmi: ${err.message}`);
+    }
+
+    try {
+        const latest = await fetchLatestBaileysVersion();
+        return {
+            version: latest.version,
+            source: latest.isLatest ? 'baileys' : 'baileys-fallback',
+        };
+    } catch (err) {
+        console.warn(`[LOGIN] Gagal mengambil versi fallback: ${err.message}`);
+        return { version: FALLBACK_WA_VERSION, source: 'hardcoded-fallback' };
+    }
+}
+
 // Penanda shutdown bersih. Kalau file ini tidak ada saat start, berarti proses
 // sebelumnya berhenti tidak normal (crash / koneksi WA putus / OOM) sehingga
 // owner perlu diberi tahu setelah bot tersambung lagi.
@@ -258,7 +292,8 @@ async function startBot() {
     checkBaileysPatch();
 
     const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
-    const { version, isLatest } = await fetchLatestBaileysVersion();
+    const { version, source: versionSource } = await resolveWaWebVersion();
+    console.log(`[LOGIN] Versi Web WhatsApp: ${version.join('.')} (${versionSource})`);
 
     const pairingNumber = normalizePhoneNumber(process.env.PAIRING_NUMBER);
     const usePairingCode = Boolean(pairingNumber) && !state.creds.registered;
