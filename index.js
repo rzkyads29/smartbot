@@ -106,12 +106,35 @@ const ETHOL_SYNC_START_DELAY_MS = Number(process.env.ETHOL_SYNC_START_DELAY_MS |
 const SCRAPER_ENABLED = process.env.SCRAPER_ENABLED !== 'false';
 
 const OFFICIAL_WA_VERSION_URL = 'https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/baileys-version.json';
-const FALLBACK_WA_VERSION = [2, 3000, 1044380631];
+const WA_VERSION_CACHE_FILE = path.join(__dirname, '.wa-version-cache.json');
+const FALLBACK_WA_VERSION = [2, 3000, 1057620564];
+
+function readCachedWaVersion() {
+    try {
+        const cached = JSON.parse(fs.readFileSync(WA_VERSION_CACHE_FILE, 'utf8'));
+        const version = cached?.version;
+        if (Array.isArray(version) && version.length === 3 && version.every(Number.isInteger)) {
+            return version;
+        }
+    } catch (_) { /* Cache belum ada atau rusak. */ }
+    return null;
+}
+
+function saveWaVersionCache(version) {
+    try {
+        fs.writeFileSync(WA_VERSION_CACHE_FILE, JSON.stringify({
+            version,
+            savedAt: new Date().toISOString(),
+        }));
+    } catch (err) {
+        console.warn(`[LOGIN] Gagal menyimpan cache versi: ${err.message}`);
+    }
+}
 
 async function resolveWaWebVersion() {
     // Fork lilys-baileys mengambil versi dari URL yang sudah 404, lalu jatuh ke
     // versi lama yang bisa ditolak WhatsApp dengan status 405. Ambil versi
-    // resmi Baileys terbaru dulu, baru pakai fallback bawaan paket.
+    // resmi Baileys terbaru dulu, lalu pakai cache/fallback kalau gagal.
     try {
         const response = await fetch(OFFICIAL_WA_VERSION_URL, {
             headers: { 'User-Agent': 'SmartBot/1.0' },
@@ -120,11 +143,18 @@ async function resolveWaWebVersion() {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         if (Array.isArray(data.version) && data.version.length === 3 && data.version.every(Number.isInteger)) {
+            saveWaVersionCache(data.version);
             return { version: data.version, source: 'official' };
         }
         throw new Error('format versi tidak valid');
     } catch (err) {
         console.warn(`[LOGIN] Gagal mengambil versi Web WhatsApp resmi: ${err.message}`);
+    }
+
+    const cachedVersion = readCachedWaVersion();
+    if (cachedVersion) {
+        console.warn('[LOGIN] Memakai cache versi Web WhatsApp terakhir.');
+        return { version: cachedVersion, source: 'cache' };
     }
 
     try {
