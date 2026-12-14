@@ -50,6 +50,31 @@ async function sendPremiumAnnouncement(client, groupId, text) {
     }
 }
 
+function unwrapIncomingMessageContent(message) {
+    let content = message;
+    for (let depth = 0; depth < 5; depth++) {
+        const wrapped = content?.ephemeralMessage?.message
+            || content?.viewOnceMessage?.message
+            || content?.viewOnceMessageV2?.message
+            || content?.viewOnceMessageV2Extension?.message
+            || content?.documentWithCaptionMessage?.message
+            || content?.deviceSentMessage?.message;
+        if (!wrapped) break;
+        content = wrapped;
+    }
+    return content || {};
+}
+
+function isInteractiveIncomingMessage(message) {
+    const content = unwrapIncomingMessageContent(message);
+    return !!(
+        content.interactiveResponseMessage
+        || content.buttonsResponseMessage
+        || content.listResponseMessage
+        || content.templateButtonReplyMessage
+    );
+}
+
 const ACADEMIC_PAUSE_ANNOUNCEMENT_MARKER = path.join(__dirname, '.academic-pause-announced');
 let academicPauseAnnouncementInFlight = false;
 
@@ -467,33 +492,38 @@ async function startBot() {
     }
 
     client.ev.on('messages.upsert', async (m) => {
-        const msg = m.messages[0];
-        if (!msg) return;
+        for (const msg of m.messages || []) {
+            if (!msg) continue;
 
-        if (process.env.DEBUG_MESSAGES === 'true') {
-            const preview = msg.message?.conversation
-                || msg.message?.extendedTextMessage?.text
-                || msg.message?.imageMessage?.caption
-                || msg.message?.videoMessage?.caption
-                || '';
-            console.log(`[MSG] jid=${msg.key.remoteJid} fromMe=${msg.key.fromMe} type=${m.type} body=${String(preview).slice(0, 80)}`);
-        }
+            const messageContent = unwrapIncomingMessageContent(msg.message);
+            const isInteractiveResponse = isInteractiveIncomingMessage(msg.message);
 
-        // Hanya proses pesan baru. Pesan history/append jangan dieksekusi ulang.
-        if (m.type !== 'notify') return;
+            if (process.env.DEBUG_MESSAGES === 'true') {
+                const preview = messageContent.conversation
+                    || messageContent.extendedTextMessage?.text
+                    || messageContent.imageMessage?.caption
+                    || messageContent.videoMessage?.caption
+                    || '';
+                console.log(`[MSG] jid=${msg.key.remoteJid} fromMe=${msg.key.fromMe} type=${m.type} body=${String(preview).slice(0, 80)}`);
+            }
 
-        if (!msg.message) return;
-        if (msg.key.fromMe) return; // Ignore bot's own messages
-        
-        // Cek pesan agar tidak memproses pesan basi (di atas 2 menit)
-        const now = Math.floor(Date.now() / 1000);
-        if (now - msg.messageTimestamp > 120) return;
-        
-        // Handle message
-        try {
-            await handleMessage(client, msg, () => scheduleTodayClasses(client));
-        } catch (err) {
-            console.error("Error processing message:", err);
+            // Abaikan pesan history, tetapi tetap tangani tap list/tombol yang
+            // pada beberapa versi WhatsApp datang sebagai event "append".
+            if (m.type !== 'notify' && !(m.type === 'append' && isInteractiveResponse)) continue;
+
+            if (!msg.message) continue;
+            if (msg.key.fromMe) continue; // Ignore bot's own messages
+
+            // Cek pesan agar tidak memproses pesan basi (di atas 2 menit)
+            const now = Math.floor(Date.now() / 1000);
+            if (now - msg.messageTimestamp > 120) continue;
+
+            // Handle message
+            try {
+                await handleMessage(client, msg, () => scheduleTodayClasses(client));
+            } catch (err) {
+                console.error("Error processing message:", err);
+            }
         }
     });
 

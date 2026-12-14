@@ -30,6 +30,45 @@ function isAcademicCommand(body) {
   return /^\.(?:jadwal(?:edit)?|cekjadwal|tugas|allabsensi|syncjadwal|testabsen|hapusjadwal|tambah_tugas|hapus_tugas|setminggu|hapusrekap|clearabsen|hapusabsen|cekportal|testnotif|resetbot|acakkelompok)(?:\s|$)/i.test(text);
 }
 
+function unwrapMessageContent(message) {
+  let content = message;
+  for (let depth = 0; depth < 5; depth++) {
+    const wrapped = content?.ephemeralMessage?.message
+      || content?.viewOnceMessage?.message
+      || content?.viewOnceMessageV2?.message
+      || content?.viewOnceMessageV2Extension?.message
+      || content?.documentWithCaptionMessage?.message
+      || content?.deviceSentMessage?.message;
+    if (!wrapped) break;
+    content = wrapped;
+  }
+  return content || {};
+}
+
+function getInteractiveResponseId(message) {
+  const content = unwrapMessageContent(message);
+  const listReply = content.listResponseMessage?.singleSelectReply;
+  const buttonReply = content.buttonsResponseMessage;
+  const templateReply = content.templateButtonReplyMessage;
+  const nativeReply = content.interactiveResponseMessage?.nativeFlowResponseMessage;
+  const directId =
+    listReply?.selectedRowId ||
+    listReply?.selectedRowID ||
+    buttonReply?.selectedButtonId ||
+    templateReply?.selectedId;
+  if (directId) return String(directId).trim();
+
+  let params = nativeReply?.paramsJson;
+  if (typeof params === "string") {
+    try { params = JSON.parse(params); } catch (_) { params = null; }
+  }
+  if (params && typeof params === "object") {
+    const id = params.id || params.selectedId || params.rowId || params.selectedRowId || params.selected_row_id;
+    if (id) return String(id).trim();
+  }
+  return "";
+}
+
 const blockedGroupLogAt = new Map();
 const safeModeNoticeAt = new Map();
 const safeModeBlockLogAt = new Map();
@@ -154,7 +193,7 @@ const MAIN_MENU_SECTIONS = [
   {
     title: "ℹ️ Info Bot",
     rows: [
-      { title: "📊 Status Bot", description: "Cek kesehatan dan uptime bot", id: ".status" },
+      { title: "⏱️ Runtime Bot", description: "Lihat uptime bot", id: ".runtime" },
       { title: "📋 Menu Lengkap", description: "Daftar semua fitur bot", id: ".help" },
       { title: "👑 Info Owner", description: "Info kontak owner bot", id: ".owner" },
     ],
@@ -192,7 +231,7 @@ Ketik *.menu* untuk kembali.`,
       { title: "🔢 Tebak Angka", description: "Tebak angka 1-100 dengan petunjuk", id: ".tebakangka" },
       { title: "🧠 Kuis", description: "Kuis pilihan ganda", id: ".kuis" },
       { title: "👨‍👩‍👧 Family 100", description: "Tebak jawaban populer", id: ".family100" },
-      { title: "✊ Suit", description: "Gunting batu kertas lawan bot", id: ".suit" },
+      { title: "✊ Suit", description: "Gunting batu kertas lawan bot", id: ".suit batu" },
       { title: "🎲 Dadu", description: "Lempar dua dadu", id: ".dadu" },
       { title: "🎰 Slot", description: "Coba keberuntunganmu", id: ".slot" },
       { title: "🧩 Susun Kata", description: "Main tebak kata di grup", id: ".susunkata" },
@@ -223,15 +262,14 @@ Ketik *.menu* untuk kembali.`,
   },
   ".menu_info": {
     header: "ℹ️ INFO BOT",
-    title: "Pilih menu info:\n\n• Status dan uptime bot\n• Daftar semua fitur\n• Info owner",
+    title: "Pilih menu info:\n\n• Runtime bot\n• Daftar semua fitur\n• Info owner",
     footer: "SMARTBOT by RzkyAds | Ketik .menu untuk kembali",
     buttons: [
-      ["📊 Status Bot", ".status"],
       ["⏱️ Runtime", ".runtime"],
       ["📋 Menu Lengkap", ".help"],
+      ["👑 Info Owner", ".owner"],
     ],
     rows: [
-      { title: "📊 Status Bot", description: "Kesehatan bot, RAM, dan sync (khusus admin)", id: ".status" },
       { title: "⏱️ Runtime", description: "Lihat uptime bot", id: ".runtime" },
       { title: "📋 Menu Lengkap", description: "Daftar semua fitur bot", id: ".help" },
       { title: "👑 Info Owner", description: "Info kontak owner bot", id: ".owner" },
@@ -512,35 +550,32 @@ async function handleMessage(client, rawMsg, reloadScheduler = null) {
     return;
   }
 
+  const messageContent = unwrapMessageContent(rawMsg.message);
   const isInteractiveResponse = !!(
-    rawMsg.message.interactiveResponseMessage ||
-    rawMsg.message.buttonsResponseMessage ||
-    rawMsg.message.listResponseMessage ||
-    rawMsg.message.templateButtonReplyMessage
+    messageContent.interactiveResponseMessage ||
+    messageContent.buttonsResponseMessage ||
+    messageContent.listResponseMessage ||
+    messageContent.templateButtonReplyMessage
   );
+  const interactiveResponseId = getInteractiveResponseId(messageContent);
 
   let bodyText = '';
-  if (rawMsg.message) {
-    if (rawMsg.message.conversation) bodyText = rawMsg.message.conversation;
-    else if (rawMsg.message.extendedTextMessage) bodyText = rawMsg.message.extendedTextMessage.text;
-    else if (rawMsg.message.imageMessage) bodyText = rawMsg.message.imageMessage.caption || '';
-    else if (rawMsg.message.videoMessage) bodyText = rawMsg.message.videoMessage.caption || '';
-    else if (rawMsg.message.buttonsResponseMessage) bodyText = rawMsg.message.buttonsResponseMessage.selectedButtonId;
-    else if (rawMsg.message.listResponseMessage) bodyText = rawMsg.message.listResponseMessage.singleSelectReply.selectedRowId;
-    else if (rawMsg.message.templateButtonReplyMessage) bodyText = rawMsg.message.templateButtonReplyMessage.selectedId;
-    else if (rawMsg.message.interactiveResponseMessage) {
-      const paramsJson = rawMsg.message.interactiveResponseMessage.nativeFlowResponseMessage?.paramsJson;
-      if (paramsJson) {
-        try {
-          const parsed = JSON.parse(paramsJson);
-          bodyText = parsed.id || parsed.selectedId || parsed.rowId || parsed.selectedRowId || "";
-        } catch (e) { }
-      }
-    }
-  }
+  if (messageContent.conversation) bodyText = messageContent.conversation;
+  else if (messageContent.extendedTextMessage) bodyText = messageContent.extendedTextMessage.text;
+  else if (messageContent.imageMessage) bodyText = messageContent.imageMessage.caption || '';
+  else if (messageContent.videoMessage) bodyText = messageContent.videoMessage.caption || '';
+  else if (isInteractiveResponse) bodyText = interactiveResponseId;
 
   if (isInteractiveResponse) {
     console.log(`[BUTTONS] Respons tombol dari ${_senderId}: ${bodyText || "(kosong)"}`);
+    if (!bodyText) {
+      await client.sendMessage(_chatId, {
+        text: "Maaf, pilihan menu tadi tidak terbaca. Ketik *.menu* lalu pilih lagi ya.",
+      }).catch((err) => {
+        console.error(`[BUTTONS] Gagal membalas respons menu kosong: ${err?.message || err}`);
+      });
+      return;
+    }
   }
 
   // Guard grup: fail-closed saat SAFE_MODE, plus denylist grup bermasalah.
@@ -977,7 +1012,7 @@ Halo! Aku SmartBot. Ketik *.menu* untuk membuka menu fitur bot.`;
 34. *.kasmap <Nama>* : Hubungkan nama kas ke WhatsApp (hidetag).
 35. *.backup* : Backup database sekarang.
 
-_Automasi kuliah dijeda sampai jadwal Semester 4 tersedia. Reminder kas tetap berjalan tiap Minggu 19:00 & Senin 06:00 WIB; backup database harian tetap aktif._`;
+_Automasi kuliah dan reminder kas otomatis sedang dijeda. Rekap kas manual, permainan, fitur umum, dan backup database harian tetap aktif._`;
 
     if (isMenuCommand && isButtonMenuEnabledForChat(msg.from)) {
       try {
@@ -1155,10 +1190,6 @@ _Automasi kuliah dijeda sampai jadwal Semester 4 tersedia. Reminder kas tetap be
   if (msg.body === "!info") {
     console.log("ID Chat ini adalah:", msg.from);
     msg.reply(`ID Chat ini adalah: ${msg.from}`);
-  }
-
-  if (!ACADEMIC_FEATURES_ENABLED) {
-    return;
   }
 
   if (msg.body.toLowerCase().startsWith(".allabsensi")) {
