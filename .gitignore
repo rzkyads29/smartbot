@@ -15,3 +15,4 @@ backups/
 .runtime-clean-shutdown
 .runtime-armed
 .wa-version-cache.json
+.academic-pause-announced

@@ -50,7 +50,38 @@ async function sendPremiumAnnouncement(client, groupId, text) {
     }
 }
 
+const ACADEMIC_PAUSE_ANNOUNCEMENT_MARKER = path.join(__dirname, '.academic-pause-announced');
+let academicPauseAnnouncementInFlight = false;
+
+async function sendAcademicPauseAnnouncement(client) {
+    const groupId = String(process.env.TARGET_GROUP_ID || '').trim();
+    if (!groupId || isBlockedGroup(groupId) || fs.existsSync(ACADEMIC_PAUSE_ANNOUNCEMENT_MARKER) || academicPauseAnnouncementInFlight) return;
+
+    academicPauseAnnouncementInFlight = true;
+    const text = [
+        '⏸️ *PEMBERITAHUAN: FITUR KULIAH DIJEDA SEMENTARA*',
+        '',
+        'Karena Semester 4 masih libur dan jadwal kuliah belum keluar, fitur jadwal, tugas, automasi absensi, dan pengecekan portal kuliah SmartBot dimatikan sementara.',
+        '',
+        'Fitur lainnya—termasuk permainan, kas, dan perintah umum—tetap aktif seperti biasa. Fitur kuliah akan diaktifkan kembali setelah jadwal Semester 4 tersedia dan ada informasi lanjutan.',
+        '',
+        'Terima kasih 🙏',
+    ].join('\n');
+
+    try {
+        await client.sendMessage(groupId, { text });
+        fs.writeFileSync(ACADEMIC_PAUSE_ANNOUNCEMENT_MARKER, new Date().toISOString());
+        console.log('[KULIAH] Pengumuman jeda kuliah terkirim ke grup kelas.');
+    } catch (err) {
+        console.error('[KULIAH] Gagal mengirim pengumuman jeda kuliah:', err?.message || err);
+        throw err;
+    } finally {
+        academicPauseAnnouncementInFlight = false;
+    }
+}
+
 let scheduledJobs = [];
+let academicTimers = [];
 let isBotStarted = false;
 const SAFE_MODE = isSafeModeEnabled();
 const ATTENDANCE_ONLY = (process.env.ATTENDANCE_ONLY || "").trim().toLowerCase() === "true";
@@ -72,6 +103,8 @@ async function gracefulShutdown(signal) {
     isShuttingDown = true;
     console.log(`[SISTEM] Menerima ${signal}. Menutup browser dan proses...`);
     markCleanShutdown();
+    academicTimers.forEach((timer) => clearTimeout(timer));
+    academicTimers = [];
     await closeAllBrowsers();
     process.exit(0);
 }
@@ -104,6 +137,7 @@ const SESSION_DIR = process.env.SESSION_DIR
 const PORTAL_START_DELAY_MS = Number(process.env.PORTAL_START_DELAY_MS || 5 * 60 * 1000);
 const ETHOL_SYNC_START_DELAY_MS = Number(process.env.ETHOL_SYNC_START_DELAY_MS || 2 * 60 * 1000);
 const SCRAPER_ENABLED = process.env.SCRAPER_ENABLED !== 'false';
+const ACADEMIC_FEATURES_ENABLED = process.env.ACADEMIC_FEATURES_ENABLED !== 'false';
 
 const OFFICIAL_WA_VERSION_URL = 'https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/baileys-version.json';
 const WA_VERSION_CACHE_FILE = path.join(__dirname, '.wa-version-cache.json');
@@ -228,7 +262,7 @@ function logSafetyConfig() {
     const effectiveAllowed = allowed === null ? null : allowed.filter((id) => !isBlockedGroup(id));
     const blocked = getBlockedGroups();
     console.log(`[CONFIG] Baileys=${getBaileysVersion()}`);
-    console.log(`[CONFIG] SAFE_MODE=${SAFE_MODE} ATTENDANCE_ONLY=${ATTENDANCE_ONLY} SCRAPER_ENABLED=${SCRAPER_ENABLED}`);
+    console.log(`[CONFIG] SAFE_MODE=${SAFE_MODE} ATTENDANCE_ONLY=${ATTENDANCE_ONLY} SCRAPER_ENABLED=${SCRAPER_ENABLED} ACADEMIC_FEATURES_ENABLED=${ACADEMIC_FEATURES_ENABLED}`);
     console.log(`[CONFIG] TARGET_GROUP_ID=${process.env.TARGET_GROUP_ID || '(kosong)'}`);
     console.log(`[CONFIG] COMMAND_ALLOWED_GROUPS=${process.env.COMMAND_ALLOWED_GROUPS || '(kosong)'}`);
     console.log(`[CONFIG] COMMAND_BLOCKED_GROUPS=${blocked.join(', ') || '(kosong)'}`);
@@ -409,6 +443,9 @@ async function startBot() {
             }
         } else if (connection === 'open') {
             console.log('Bot WhatsApp sudah siap dan terhubung!');
+            if (process.env.ACADEMIC_PAUSE_ANNOUNCEMENT === 'true') {
+                sendAcademicPauseAnnouncement(client).catch(() => {});
+            }
             if (!isBotStarted) {
                 isBotStarted = true;
                 verifyTargetGroup(client);
@@ -466,6 +503,11 @@ async function startBot() {
 function scheduleTodayClasses(client) {
     scheduledJobs.forEach(job => job.stop());
     scheduledJobs = [];
+
+    if (!ACADEMIC_FEATURES_ENABLED) {
+        console.log('[KULIAH] Alarm jadwal dan absensi dijeda sementara.');
+        return;
+    }
 
     const namaHari = ['minggu', 'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu'];
     let todayStr = new Date().toLocaleString("en-US", {timeZone: "Asia/Jakarta"});
@@ -553,13 +595,23 @@ function setupCronJobs(client) {
         }
     }
 
+    if (!ACADEMIC_FEATURES_ENABLED) {
+        console.log('[KULIAH] Fitur kuliah dan seluruh automasi akademik dijeda sementara; game/fitur umum tetap aktif.');
+        const data = loadData();
+        if (data.minggu_ke !== 1) {
+            data.minggu_ke = 1;
+            saveData(data);
+            console.log('[KULIAH] Semester 4 sedang libur; minggu disetel ke 1 dan tidak akan bertambah otomatis.');
+        }
+    }
+
     scheduleTodayClasses(client);
 
-    if (!ATTENDANCE_ONLY) {
+    if (!ATTENDANCE_ONLY && ACADEMIC_FEATURES_ENABLED) {
         console.log('[CRON] Briefing pagi 06:00, reminder tugas 07:00, SIAGA, ganti minggu Senin 00:00, dan cek portal acak aktif.');
     }
 
-    cron.schedule('1 0 * * *', async () => {
+    if (ACADEMIC_FEATURES_ENABLED && SCRAPER_ENABLED) cron.schedule('1 0 * * *', async () => {
         if (!SCRAPER_ENABLED) {
             console.log('[SCRAPER] Sinkronisasi tengah malam dilewati karena SCRAPER_ENABLED=false.');
             return;
@@ -598,7 +650,7 @@ function setupCronJobs(client) {
         return;
     }
 
-    cron.schedule('0 6 * * *', async () => {
+    if (ACADEMIC_FEATURES_ENABLED) cron.schedule('0 6 * * *', async () => {
         try {
             let data = loadData();
             const namaHari = ['minggu', 'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu'];
@@ -642,20 +694,20 @@ function setupCronJobs(client) {
         timezone: "Asia/Jakarta"
     });
 
-    if (SCRAPER_ENABLED) {
+    if (ACADEMIC_FEATURES_ENABLED && SCRAPER_ENABLED) {
         // Tunda sinkronisasi awal agar Chromium tidak berebut CPU saat WhatsApp baru connect.
-        setTimeout(() => {
+        academicTimers.push(setTimeout(() => {
             syncJadwalTugas()
                 .then(() => scheduleTodayClasses(client))
                 .catch(console.error)
                 .finally(() => flushOwnerAlerts(client).catch(() => {}));
-        }, ETHOL_SYNC_START_DELAY_MS);
+        }, ETHOL_SYNC_START_DELAY_MS));
     } else {
-        console.log('[SCRAPER] Sinkronisasi ETHOL dan pengecekan portal dinonaktifkan sementara (SCRAPER_ENABLED=false).');
+        console.log('[SCRAPER] Sinkronisasi ETHOL dan pengecekan portal dinonaktifkan sementara.');
     }
 
     function scheduleRandomCheck() {
-        if (!SCRAPER_ENABLED) return;
+        if (!ACADEMIC_FEATURES_ENABLED || !SCRAPER_ENABLED) return;
 
         const now = new Date();
         const currentHour = now.getHours();
@@ -674,18 +726,18 @@ function setupCronJobs(client) {
         const nextRun = new Date(now.getTime() + randomDelay);
         console.log(`[Jadwal] Pengecekan berikutnya pada: ${nextRun.toLocaleTimeString('id-ID')} (Jeda: ${Math.round(randomDelay/60000)} menit)`);
 
-        setTimeout(scheduleRandomCheck, randomDelay);
+        academicTimers.push(setTimeout(scheduleRandomCheck, randomDelay));
     }
 
-    if (SCRAPER_ENABLED) {
+    if (ACADEMIC_FEATURES_ENABLED && SCRAPER_ENABLED) {
         // Jangan langsung membuka Chromium setelah connect; beri koneksi WhatsApp waktu stabil.
-        setTimeout(() => {
+        academicTimers.push(setTimeout(() => {
             console.log('[PORTAL] Memulai pengecekan portal pertama setelah bot stabil...');
             scheduleRandomCheck();
-        }, PORTAL_START_DELAY_MS);
+        }, PORTAL_START_DELAY_MS));
     }
 
-    cron.schedule('0 0 * * 1', () => {
+    if (ACADEMIC_FEATURES_ENABLED) cron.schedule('0 0 * * 1', () => {
         // Backup dulu sebelum kemungkinan reset semester menghapus rekap absen.
         const backup = backupDatabase();
         if (backup.ok) {
@@ -824,7 +876,7 @@ function setupCronJobs(client) {
         return false;
     }
 
-    cron.schedule('0 7 * * *', async () => {
+    if (ACADEMIC_FEATURES_ENABLED) cron.schedule('0 7 * * *', async () => {
         let data = loadData();
         let tugas = data.daftar_tugas || [];
         if (tugas.length === 0) return;

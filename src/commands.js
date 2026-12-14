@@ -21,6 +21,14 @@ const {
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.7-flash";
+const ACADEMIC_FEATURES_ENABLED = process.env.ACADEMIC_FEATURES_ENABLED !== "false";
+
+const ACADEMIC_PAUSED_REPLY = "⏸️ *Fitur kuliah sedang dijeda sementara* selama libur semester. Jadwal dan automasi absensi akan diaktifkan kembali setelah jadwal Semester 4 tersedia. Fitur lain seperti game, kas, dan perintah umum tetap aktif.";
+
+function isAcademicCommand(body) {
+  const text = String(body || "").trim();
+  return /^\.(?:jadwal(?:edit)?|cekjadwal|tugas|allabsensi|syncjadwal|testabsen|hapusjadwal|tambah_tugas|hapus_tugas|setminggu|hapusrekap|clearabsen|hapusabsen|cekportal|testnotif|resetbot|acakkelompok)(?:\s|$)/i.test(text);
+}
 
 const blockedGroupLogAt = new Map();
 const safeModeNoticeAt = new Map();
@@ -127,15 +135,12 @@ async function sendClassicListMenu(client, chatId, content) {
   );
 }
 
-// WhatsApp classic list maksimal 10 baris total. Saat ini 4 + 3 + 3 = 10.
+// WhatsApp classic list maksimal 10 baris total. Saat ini 1 + 3 + 3 = 7.
 const MAIN_MENU_SECTIONS = [
   {
-    title: "📚 Akademik",
+    title: "⏸️ Info Kuliah",
     rows: [
-      { title: "📚 Jadwal", description: "Jadwal kuliah minggu ini", id: ".jadwal" },
-      { title: "📝 Tugas", description: "Daftar tugas dan deadline", id: ".tugas" },
-      { title: "📊 Rekap Absen", description: "Rekap absensi minggu ini", id: ".allabsensi" },
-      { title: "🎲 Acak Kelompok", description: "Bagi mahasiswa dari sheet kas", id: ".acakkelompok 5" },
+      { title: "📢 Kuliah dijeda sementara", description: "Menunggu jadwal Semester 4", id: ".menu_akademik" },
     ],
   },
   {
@@ -158,27 +163,19 @@ const MAIN_MENU_SECTIONS = [
 
 const CATEGORY_MENUS = {
   ".menu_akademik": {
-    header: "📚 MENU AKADEMIK",
-    title: "Pilih menu akademik:\n\n• Jadwal kuliah\n• Daftar tugas\n• Rekap absen\n• Acak kelompok dari daftar semester aktif",
+    header: "⏸️ INFO KULIAH",
+    title: "Semua fitur kuliah, termasuk jadwal, absensi, tugas, dan acak kelompok, dijeda sementara sampai jadwal Semester 4 tersedia.\n\nFitur kas, permainan, dan fitur umum tetap aktif.",
     footer: "Ketik .menu untuk kembali ke menu utama",
     buttons: [
-      ["📚 Jadwal", ".jadwal"],
-      ["📝 Tugas", ".tugas"],
-      ["📊 Rekap Absen", ".allabsensi"],
+      ["🎮 Menu Hiburan", ".menu_hiburan"],
     ],
     rows: [
-      { title: "📚 Jadwal", description: "Jadwal kuliah minggu ini", id: ".jadwal" },
-      { title: "📝 Tugas", description: "Daftar tugas dan deadline", id: ".tugas" },
-      { title: "📊 Rekap Absen", description: "Rekap absensi minggu ini", id: ".allabsensi" },
-      { title: "📅 Cek Jadwal Hari Ini", description: "Jadwal aktif hari ini", id: ".cekjadwal" },
-      { title: "🎲 Acak Kelompok", description: "Bagi mahasiswa dari sheet kas", id: ".acakkelompok 5" },
+      { title: "🎮 Menu Hiburan", description: "Game dan permainan tetap aktif", id: ".menu_hiburan" },
     ],
-    fallbackText: `📚 *MENU AKADEMIK*
+    fallbackText: `⏸️ *INFO KULIAH*
 
-1. *.jadwal* — jadwal kuliah
-2. *.tugas* — daftar tugas
-3. *.allabsensi* — rekap absen
-4. *.acakkelompok <jumlah>* — acak mahasiswa ke beberapa kelompok
+Semua fitur kuliah dijeda sementara selama libur Semester 4.
+Fitur game, kas, dan fitur umum tetap aktif.
 
 Ketik *.menu* untuk kembali.`,
   },
@@ -563,6 +560,13 @@ async function handleMessage(client, rawMsg, reloadScheduler = null) {
     }
   }
 
+  if (!ACADEMIC_FEATURES_ENABLED && isCommand && isAcademicCommand(bodyText)) {
+    await client.sendMessage(_chatId, { text: ACADEMIC_PAUSED_REPLY }).catch((err) => {
+      console.error(`[KULIAH] Gagal membalas command jeda akademik: ${err?.message || err}`);
+    });
+    return;
+  }
+
   // Simpan pesan ke memori pasif
   if (bodyText && bodyText.trim().length > 0 && bodyText.length < 500) {
     if (!chatMemory.has(_chatId)) chatMemory.set(_chatId, []);
@@ -924,69 +928,56 @@ Halo! Aku SmartBot. Ketik *.menu* untuk membuka menu fitur bot.`;
 
   const isMenuCommand = msg.body.toLowerCase() === ".menu";
   if (isMenuCommand || msg.body.toLowerCase() === ".help") {
-    const menuPesan = `🤖 *MENU SMARTBOT ABSENSI* 🤖
+    const menuPesan = `🤖 *MENU SMARTBOT* 🤖
 
-*📚 PRODUKTIVITAS & HIBURAN*
-1. *.jadwal* : Menampilkan jadwal kuliah.
-2. *.tugas* : Menampilkan daftar tugas.
-3. *.tanya <teks>* : Bertanya ke AI Pintar / AI Vision.
-4. *.cuaca <kota>* : Mengecek kondisi cuaca.
-5. *.suara <teks>* : Teks jadi Voice Note.
-6. *.ringkas* : (Reply pesan) Ringkas teks panjang.
-7. *.tl <id/en>* : (Reply pesan) Translate teks.
+⏸️ *Fitur jadwal, tugas, absensi, dan portal kuliah dijeda sementara selama libur Semester 4.* Fitur kas, permainan, dan fitur umum tetap aktif.
+
+*💬 PRODUKTIVITAS & HIBURAN*
+1. *.tanya <teks>* : Bertanya ke AI Pintar / AI Vision.
+2. *.cuaca <kota>* : Mengecek kondisi cuaca.
+3. *.suara <teks>* : Teks jadi Voice Note.
+4. *.ringkas* : (Reply pesan) Ringkas teks panjang.
+5. *.tl <id/en>* : (Reply pesan) Translate teks.
 
 *🎮 GAME BARU*
-8. *.tebakangka* : Tebak angka 1-100 dengan petunjuk.
-9. *.kuis* : Kuis pilihan ganda A/B/C/D.
-10. *.family100* : Tebak jawaban paling populer.
-11. *.suit <batu|gunting|kertas>* : Suit lawan bot.
-12. *.dadu* : Lempar dua dadu.
-13. *.slot* : Slot machine, coba hoki.
-14. *.koin* : Lihat koin kamu.
-15. *.topkoin* : Papan peringkat koin.
+6. *.tebakangka* : Tebak angka 1-100 dengan petunjuk.
+7. *.kuis* : Kuis pilihan ganda A/B/C/D.
+8. *.family100* : Tebak jawaban paling populer.
+9. *.suit <batu|gunting|kertas>* : Suit lawan bot.
+10. *.dadu* : Lempar dadu.
+11. *.slot* : Slot machine, coba hoki.
+12. *.koin* : Lihat koin kamu.
+13. *.topkoin* : Papan peringkat koin.
 
 *🎲 GAME KLASIK*
-16. *.susunkata* : Main tebak kata acak di grup.
-17. *.tebaklagu* : Main tebak judul lagu.
-18. *.caklontong* : Tebak-tebakan logika ala WIB.
-19. *.khodam <nama>* : Cek khodam pendamping.
-20. *.truth* / *.dare* : Main Truth or Dare.
-21. *.jodoh @tag1 @tag2* : Ramal kecocokan jodoh.
-22. *.roasting @tag* : Roasting temanmu.
-23. *.gombal @tag* : Kirim gombalan maut.
-24. *.cekhoki* : Cek persentase hoki harian.
-25. *.meme <atas>|<bawah>* : Bikin meme dari gambar.
-26. *.nulis <teks>* : Nulis otomatis di buku.
+14. *.susunkata* : Main tebak kata acak di grup.
+15. *.tebaklagu* : Tebak judul lagu.
+16. *.caklontong* : Tebak-tebakan logika ala WIB.
+17. *.khodam <nama>* : Cek khodam pendamping.
+18. *.truth* / *.dare* : Main Truth or Dare.
+19. *.jodoh @tag1 @tag2* : Ramal kecocokan jodoh.
+20. *.roasting @tag* : Roasting temanmu.
+21. *.gombal @tag* : Kirim gombalan maut.
+22. *.cekhoki* : Cek persentase hoki harian.
+23. *.meme <atas>|<bawah>* : Bikin meme dari gambar.
+24. *.nulis <teks>* : Nulis otomatis di buku.
 
 *🔧 FITUR UTAMA*
-27. *Otomatisasi Absen*: Bot otomatis tag all jika ada absen.
-28. *.allabsensi* : Rekap absen minggu ini.
-29. *.cekjadwal* : Cek jadwal aktif hari ini.
-30. *.kas* : Rekap kas kelas dari Google Sheets.
-31. *.acakkelompok <jumlah>* : Acak mahasiswa dari tab kas semester aktif.
-32. *.stiker* : Mengubah foto menjadi stiker.
-33. *.saudio* / *.stikeraudio* : (Caption/reply video) Sticker + audio dari video bersuara.
-34. *!ping* : Mengecek kecepatan respon bot.
-35. *.runtime* : Melihat uptime bot.
-36. *.status* : Dashboard kondisi bot (khusus admin).
-37. *.owner* : Menampilkan info owner bot.
+25. *.kas* : Rekap kas kelas dari Google Sheets.
+26. *.stiker* : Mengubah foto menjadi stiker.
+27. *.saudio* / *.stikeraudio* : (Caption/reply video) Sticker + audio dari video bersuara.
+28. *!ping* : Mengecek kecepatan respon bot.
+29. *.runtime* : Melihat uptime bot.
+30. *.status* : Dashboard kondisi bot (khusus admin).
+31. *.owner* : Menampilkan info owner bot.
 
 *👑 KHUSUS ADMIN GRUP*
-38. *.tambah_tugas <Matkul> | <Deskripsi> | <YYYY-MM-DD>*
-39. *.hapus_tugas <Nomor>*
-40. *.jadwaledit <Hari> | <Matkul> | <Jam> | <Ruang>*
-41. *.hapusjadwal <Hari> | <Matkul>*
-42. *.hidetag <Pesan>*
-43. *.setminggu <Angka>*
-44. *.hapusrekap <Tanggal>*
-45. *.reminderkas* : Kirim pengingat kas ke grup.
-46. *.kasmap <Nama>* : Hubungkan nama kas ke WhatsApp (hidetag).
-47. *.backup* : Backup database absensi sekarang.
+32. *.hidetag <Pesan>*
+33. *.reminderkas* : Kirim pengingat kas ke grup.
+34. *.kasmap <Nama>* : Hubungkan nama kas ke WhatsApp (hidetag).
+35. *.backup* : Backup database sekarang.
 
-*👑 KHUSUS OWNER*
-48. *.resetbot <Semester>*
-
-_Catatan: Bot otomatis ganti minggu setiap Senin, punya auto-reminder tugas setiap pagi (07:00 WIB), reminder kas tiap Minggu 19:00 & Senin 06:00 WIB, dan backup database harian._`;
+_Automasi kuliah dijeda sampai jadwal Semester 4 tersedia. Reminder kas tetap berjalan tiap Minggu 19:00 & Senin 06:00 WIB; backup database harian tetap aktif._`;
 
     if (isMenuCommand && isButtonMenuEnabledForChat(msg.from)) {
       try {
@@ -997,8 +988,8 @@ _Catatan: Bot otomatis ganti minggu setiap Senin, punya auto-reminder tugas seti
             client,
             msg.from,
             buildClassicListContent(
-              "🤖 SMARTBOT ABSENSI",
-              "Pilih menu yang ingin dibuka:",
+              "🤖 SMARTBOT",
+              "⏸️ Fitur kuliah dijeda sementara selama libur Semester 4. Game dan fitur umum tetap aktif.",
               "SMARTBOT by RzkyAds",
               "📋 Buka Menu",
               MAIN_MENU_SECTIONS
@@ -1007,11 +998,11 @@ _Catatan: Bot otomatis ganti minggu setiap Senin, punya auto-reminder tugas seti
         } else {
           await msg.reply(
             buildButtonMenuContent(
-              "🤖 SMARTBOT ABSENSI",
-              "Pilih kategori menu:\n\n📚 Akademik — jadwal, tugas, rekap absen\n🎮 Hiburan — game dan tebak-tebakan\nℹ️ Info Bot — runtime dan menu lengkap",
+              "🤖 SMARTBOT",
+              "Pilih kategori menu:\n\n⏸️ Info kuliah — dijeda selama libur Semester 4\n🎮 Hiburan — game dan tebak-tebakan\nℹ️ Info Bot — runtime dan menu lengkap",
               "SMARTBOT by RzkyAds",
               [
-                ["📚 Akademik", ".menu_akademik"],
+                ["⏸️ Info Kuliah", ".menu_akademik"],
                 ["🎮 Hiburan", ".menu_hiburan"],
                 ["ℹ️ Info Bot", ".menu_info"],
               ]
@@ -1166,6 +1157,10 @@ _Catatan: Bot otomatis ganti minggu setiap Senin, punya auto-reminder tugas seti
     msg.reply(`ID Chat ini adalah: ${msg.from}`);
   }
 
+  if (!ACADEMIC_FEATURES_ENABLED) {
+    return;
+  }
+
   if (msg.body.toLowerCase().startsWith(".allabsensi")) {
     let args = msg.body.trim().split(/\s+/);
     let data = loadData();
@@ -1259,6 +1254,10 @@ _Catatan: Bot otomatis ganti minggu setiap Senin, punya auto-reminder tugas seti
   }
 
   if (msg.body.toLowerCase() === ".cekjadwal") {
+    if (!ACADEMIC_FEATURES_ENABLED) {
+      await msg.reply(ACADEMIC_PAUSED_REPLY);
+      return;
+    }
     const namaHari = [
       "minggu",
       "senin",
@@ -2578,8 +2577,8 @@ _Catatan: Bot otomatis ganti minggu setiap Senin, punya auto-reminder tugas seti
       const options = _isGroup ? { quoted: fakeVerif } : {};
       console.log(
         `[SAUDIO] Media ${mediaSource || "tidak diketahui"}:Video ${media.mimetype || "?"}, ` +
-          `sticker ${result.stickerBytes} bytes, audio ${result.audioBytes || 0} bytes, ` +
-          `audioSeconds ${result.audioSeconds || 0}.`,
+      `sticker ${result.stickerBytes} bytes, audio ${result.audioBytes || 0} bytes, ` +
+          `audioSeconds ${result.audioSeconds || 0}, stickerFps ${result.stickerFps || 0}, stickerFrame ${result.stickerSize || 0}px.`,
       );
 
       let soundStickerSent = false;

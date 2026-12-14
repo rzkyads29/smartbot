@@ -9,6 +9,8 @@ const MAX_INPUT_MB = Number(process.env.STICKER_AUDIO_MAX_MB || 32);
 const STICKER_SECONDS = Number(process.env.STICKER_AUDIO_SECONDS || 15);
 const AUDIO_SECONDS = Number(process.env.STICKER_AUDIO_SOUND_SECONDS || 15);
 const STICKER_MAX_BYTES = Number(process.env.STICKER_MAX_BYTES || 500 * 1024);
+const STICKER_SIZE = Number(process.env.STICKER_AUDIO_SIZE || 512);
+const STICKER_FPS = Number(process.env.STICKER_AUDIO_FPS || 15);
 
 // VPS cuma 892 MB. Satu encoder jalan, yang lain ditolak supaya ffmpeg
 // tidak berebut RAM dengan Chrome scraper.
@@ -44,12 +46,12 @@ async function hasAudioStream(filePath) {
   }
 }
 
-async function encodeSticker(videoPath, stickerPath, { seconds, fps, quality }) {
+async function encodeSticker(videoPath, stickerPath, { seconds, fps, quality, size }) {
   const filter = [
     `fps=${fps}`,
-    "scale=512:512:force_original_aspect_ratio=decrease",
+    `scale=${size}:${size}:force_original_aspect_ratio=decrease`,
     "format=rgba",
-    "pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0",
+    `pad=${size}:${size}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
   ].join(",");
 
   await run("ffmpeg", [
@@ -71,23 +73,26 @@ async function encodeSticker(videoPath, stickerPath, { seconds, fps, quality }) 
   ]);
 }
 
-async function encodeStickerWithinBudget(videoPath, stickerPath, { seconds, fps, quality }) {
-  // Jangan pangkas durasi bila file melebihi batas. Kalau durasi stiker lebih
-  // pendek dari audio, stiker selesai duluan dan desinkron. Turunkan kualitas
-  // dan fps sampai muat; ukuran akhir setelah EXIF ditambahkan.
+async function encodeStickerWithinBudget(videoPath, stickerPath, { seconds, fps, quality, size }) {
+  // Pertahankan frame rate agar gerakan tidak patah-patah. Kecilkan resolusi
+  // dan kualitas lebih dulu untuk memenuhi batas ukuran; fps baru diturunkan
+  // sedikit sebagai pilihan terakhir. Durasi tetap sama dengan audio.
   const ladder = [
-    { fps, quality },
-    { fps: Math.max(6, fps - 2), quality: Math.max(25, quality - 10) },
-    { fps: 6, quality: 20 },
-    { fps: 4, quality: 10 },
+    { fps, quality, size },
+    { fps, quality: Math.max(25, quality - 10), size },
+    { fps, quality: Math.max(25, quality - 10), size: Math.max(384, size - 64) },
+    { fps, quality: 30, size: Math.max(320, size - 128) },
+    { fps, quality: 20, size: Math.max(320, size - 128) },
+    { fps: Math.max(12, fps - 3), quality: 15, size: Math.max(320, size - 192) },
+    { fps: 10, quality: 10, size: 320 },
   ];
   let lastError;
   for (const attempt of ladder) {
     await encodeSticker(videoPath, stickerPath, { seconds, ...attempt });
-    const size = fs.statSync(stickerPath).size;
-    if (size <= STICKER_MAX_BYTES) return { seconds, ...attempt, size };
+    const fileSize = fs.statSync(stickerPath).size;
+    if (fileSize <= STICKER_MAX_BYTES) return { seconds, ...attempt, fileSize };
     lastError = new Error(
-      `Stiker ${size} byte melebihi batas ${STICKER_MAX_BYTES} byte.`,
+      `Stiker ${fileSize} byte melebihi batas ${STICKER_MAX_BYTES} byte.`,
     );
   }
   throw lastError;
@@ -195,10 +200,11 @@ async function createStickerWithAudio(videoBuffer) {
       throw new Error("Video ini tidak punya suara. Kirim video yang ada audionya ya.");
     }
 
-    await encodeStickerWithinBudget(videoPath, stickerPath, {
+    const stickerEncoding = await encodeStickerWithinBudget(videoPath, stickerPath, {
       seconds: STICKER_SECONDS,
-      fps: 10,
+      fps: STICKER_FPS,
       quality: 45,
+      size: STICKER_SIZE,
     });
 
     const audio = await encodeAudio(videoPath, oggPath, m4aPath);
@@ -216,6 +222,8 @@ async function createStickerWithAudio(videoBuffer) {
       audio: audioBuffer,
       audioMimetype: audio.mimetype,
       stickerBytes: fs.statSync(namedPath).size,
+      stickerFps: stickerEncoding.fps,
+      stickerSize: stickerEncoding.size,
       stickerName,
       audioSeconds,
       audioBytes: audioBuffer.length,
